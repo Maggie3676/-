@@ -1,0 +1,17 @@
+node_modules
+.agents
+.npm-cache
+dist
+playwright-report
+test-results
+.vite
+.env
+.env.local
+.vite-dev*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
