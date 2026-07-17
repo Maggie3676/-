@@ -1,9 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, request }) => {
+  await request.post('/api/testing/reset');
   await page.goto('/');
-  await page.evaluate(() => window.localStorage.clear());
-  await page.reload();
 });
 
 test('renders the project board and default tasks', async ({ page }) => {
@@ -15,7 +14,7 @@ test('renders the project board and default tasks', async ({ page }) => {
   );
 });
 
-test('adds a task to backlog', async ({ page }) => {
+test('adds a task to backlog through the backend API', async ({ page }) => {
   await page.getByLabel('任务名称').fill('补充登录态回归用例');
   await page.getByLabel('负责人').fill('Ming');
   await page.getByLabel('优先级').selectOption('High');
@@ -27,7 +26,7 @@ test('adds a task to backlog', async ({ page }) => {
   await expect(page.getByLabel('项目概览')).toContainText('5');
 });
 
-test('filters tasks by search text', async ({ page }) => {
+test('filters tasks by backend search text', async ({ page }) => {
   await page.getByLabel('搜索任务').fill('移动端');
 
   await expect(page.getByTestId('column-Review')).toContainText('完善移动端布局检查');

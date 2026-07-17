@@ -31,6 +31,12 @@ button {
   cursor: pointer;
 }
 
+button:disabled,
+select:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
 .app {
   min-height: 100vh;
   padding: 28px;
@@ -126,6 +132,24 @@ button {
   color: #ffffff;
   background: #1d6f75;
   border-color: #1d6f75;
+}
+
+.statusMessage {
+  display: flex;
+  align-items: center;
+  max-width: 1440px;
+  min-height: 44px;
+  gap: 9px;
+  margin: 0 auto 18px;
+  padding: 10px 13px;
+  border-radius: 8px;
+  font-weight: 700;
+}
+
+.statusMessage.error {
+  color: #8b2331;
+  background: #fff1f3;
+  border: 1px solid #ffcbd4;
 }
 
 .summary {
@@ -366,6 +390,23 @@ button {
   border: 1px dashed #c8d5dc;
   border-radius: 8px;
   text-align: center;
+}
+
+.empty.loading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .compact .summary {

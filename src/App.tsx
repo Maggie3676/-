@@ -1,62 +1,33 @@
 import {
+  AlertCircle,
   CheckCircle2,
   ClipboardList,
   Columns3,
   ListFilter,
+  Loader2,
   Plus,
   Search,
   TimerReset,
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
-
-type Status = 'Backlog' | 'In Progress' | 'Review' | 'Done';
-type Priority = 'Low' | 'Medium' | 'High';
-
-type Task = {
-  id: number;
-  title: string;
-  owner: string;
-  status: Status;
-  priority: Priority;
-  due: string;
-};
+import {
+  createTask,
+  fetchTasks,
+  updateTask,
+  type Priority,
+  type Status,
+  type Task,
+  type TaskSummary,
+} from './api';
 
 const statuses: Status[] = ['Backlog', 'In Progress', 'Review', 'Done'];
 
-const initialTasks: Task[] = [
-  {
-    id: 1,
-    title: '梳理首页信息架构',
-    owner: 'Yimai',
-    status: 'Backlog',
-    priority: 'High',
-    due: '今天',
-  },
-  {
-    id: 2,
-    title: '接入 Playwright smoke test',
-    owner: 'QA',
-    status: 'In Progress',
-    priority: 'High',
-    due: '明天',
-  },
-  {
-    id: 3,
-    title: '完善移动端布局检查',
-    owner: 'Design',
-    status: 'Review',
-    priority: 'Medium',
-    due: '周五',
-  },
-  {
-    id: 4,
-    title: '发布 Vite 预览环境',
-    owner: 'Ops',
-    status: 'Done',
-    priority: 'Low',
-    due: '已完成',
-  },
-];
+const emptySummary: TaskSummary = {
+  total: 0,
+  active: 0,
+  completed: 0,
+  highPriority: 0,
+};
 
 const priorityClass: Record<Priority, string> = {
   Low: 'priorityLow',
@@ -65,56 +36,89 @@ const priorityClass: Record<Priority, string> = {
 };
 
 function App() {
-  const [tasks, setTasks] = useStoredTasks();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [summary, setSummary] = useState<TaskSummary>(emptySummary);
   const [query, setQuery] = useState('');
   const [compact, setCompact] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [updatingTaskId, setUpdatingTaskId] = useState<number | null>(null);
+  const [error, setError] = useState('');
   const [form, setForm] = useState({
     title: '',
     owner: '',
     priority: 'Medium' as Priority,
   });
 
-  const filteredTasks = tasks.filter((task) => {
-    const text = `${task.title} ${task.owner} ${task.status} ${task.priority}`.toLowerCase();
-    return text.includes(query.trim().toLowerCase());
-  });
+  useEffect(() => {
+    let cancelled = false;
 
-  const completedCount = tasks.filter((task) => task.status === 'Done').length;
-  const activeCount = tasks.length - completedCount;
-  const highPriorityCount = tasks.filter((task) => task.priority === 'High').length;
+    async function loadTasks() {
+      setLoading(true);
+      setError('');
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+      try {
+        const response = await fetchTasks(query);
+
+        if (!cancelled) {
+          setTasks(response.tasks);
+          setSummary(response.summary);
+        }
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(loadError instanceof Error ? loadError.message : '任务加载失败');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadTasks();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [query]);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (!form.title.trim() || !form.owner.trim()) {
       return;
     }
 
-    const nextTask: Task = {
-      id: Date.now(),
-      title: form.title.trim(),
-      owner: form.owner.trim(),
-      priority: form.priority,
-      status: 'Backlog',
-      due: '新建',
-    };
+    setSaving(true);
+    setError('');
 
-    setTasks((current) => [nextTask, ...current]);
-    setForm({ title: '', owner: '', priority: 'Medium' });
+    try {
+      const response = await createTask(form);
+      setTasks((current) => [response.task, ...current]);
+      setSummary(response.summary);
+      setForm({ title: '', owner: '', priority: 'Medium' });
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : '任务创建失败');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const moveTask = (taskId: number, nextStatus: Status) => {
-    setTasks((current) =>
-      current.map((task) =>
-        task.id === taskId
-          ? {
-              ...task,
-              status: nextStatus,
-              due: nextStatus === 'Done' ? '已完成' : task.due,
-            }
-          : task,
-      ),
-    );
+  const moveTask = async (taskId: number, nextStatus: Status) => {
+    setUpdatingTaskId(taskId);
+    setError('');
+
+    try {
+      const response = await updateTask(taskId, { status: nextStatus });
+      setTasks((current) =>
+        current.map((task) => (task.id === taskId ? response.task : task)),
+      );
+      setSummary(response.summary);
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : '任务更新失败');
+    } finally {
+      setUpdatingTaskId(null);
+    }
   };
 
   return (
@@ -155,29 +159,36 @@ function App() {
         </div>
       </header>
 
+      {error ? (
+        <div className="statusMessage error" role="alert">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
       <section className="summary" aria-label="项目概览">
         <Metric
           icon={<ClipboardList size={21} />}
           label="全部任务"
-          value={tasks.length}
+          value={summary.total}
           detail="当前项目范围"
         />
         <Metric
           icon={<TimerReset size={21} />}
           label="进行中"
-          value={activeCount}
+          value={summary.active}
           detail="待推进事项"
         />
         <Metric
           icon={<CheckCircle2 size={21} />}
           label="已完成"
-          value={completedCount}
+          value={summary.completed}
           detail="可交付记录"
         />
         <Metric
           icon={<ListFilter size={21} />}
           label="高优先级"
-          value={highPriorityCount}
+          value={summary.highPriority}
           detail="需要关注"
         />
       </section>
@@ -185,14 +196,14 @@ function App() {
       <section className="composer" aria-labelledby="add-task-title">
         <div>
           <h2 id="add-task-title">新增任务</h2>
-          <p>添加后会进入 Backlog，方便 Playwright 覆盖完整交互流程。</p>
+          <p>添加后会进入 Backlog，并同步到后端任务列表。</p>
         </div>
         <form onSubmit={handleSubmit}>
           <label>
             任务名称
             <input
               name="title"
-              placeholder="例如：补充回归测试"
+              placeholder="例如：补充登录态回归用例"
               value={form.title}
               onChange={(event) =>
                 setForm((current) => ({ ...current, title: event.target.value }))
@@ -227,16 +238,16 @@ function App() {
               <option value="High">High</option>
             </select>
           </label>
-          <button type="submit">
-            <Plus size={18} />
+          <button type="submit" disabled={saving}>
+            {saving ? <Loader2 className="spin" size={18} /> : <Plus size={18} />}
             添加任务
           </button>
         </form>
       </section>
 
-      <section className="board" aria-label="任务看板">
+      <section className="board" aria-label="任务看板" aria-busy={loading}>
         {statuses.map((status) => {
-          const columnTasks = filteredTasks.filter((task) => task.status === status);
+          const columnTasks = tasks.filter((task) => task.status === status);
 
           return (
             <article className="column" key={status}>
@@ -247,10 +258,21 @@ function App() {
 
               <div className="taskList" data-testid={`column-${status}`}>
                 {columnTasks.map((task) => (
-                  <TaskCard key={task.id} task={task} onMove={moveTask} />
+                  <TaskCard
+                    key={task.id}
+                    task={task}
+                    disabled={updatingTaskId === task.id}
+                    onMove={moveTask}
+                  />
                 ))}
-                {columnTasks.length === 0 ? (
+                {!loading && columnTasks.length === 0 ? (
                   <p className="empty">没有匹配任务</p>
+                ) : null}
+                {loading && columnTasks.length === 0 ? (
+                  <p className="empty loading">
+                    <Loader2 className="spin" size={16} />
+                    加载中
+                  </p>
                 ) : null}
               </div>
             </article>
@@ -259,19 +281,6 @@ function App() {
       </section>
     </main>
   );
-}
-
-function useStoredTasks() {
-  const [tasks, setTasks] = useState<Task[]>(() => {
-    const saved = window.localStorage.getItem('flow-desk-tasks');
-    return saved ? (JSON.parse(saved) as Task[]) : initialTasks;
-  });
-
-  useEffect(() => {
-    window.localStorage.setItem('flow-desk-tasks', JSON.stringify(tasks));
-  }, [tasks]);
-
-  return [tasks, setTasks] as const;
 }
 
 function Metric({
@@ -297,9 +306,11 @@ function Metric({
 
 function TaskCard({
   task,
+  disabled,
   onMove,
 }: {
   task: Task;
+  disabled: boolean;
   onMove: (taskId: number, nextStatus: Status) => void;
 }) {
   return (
@@ -315,6 +326,7 @@ function TaskCard({
         <select
           aria-label={`${task.title} 状态`}
           value={task.status}
+          disabled={disabled}
           onChange={(event) => onMove(task.id, event.target.value as Status)}
         >
           {statuses.map((status) => (
