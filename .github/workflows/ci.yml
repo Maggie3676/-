@@ -22,11 +22,11 @@ jobs:
     steps:
       - name: Check out the exact revision
         id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         id: setup_node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -186,7 +186,7 @@ jobs:
       - name: Upload evidence manifest
         id: upload_manifest
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qa-manifest-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/manifest.json
@@ -196,7 +196,7 @@ jobs:
       - name: Upload build evidence
         id: upload_build
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qa-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/build/
@@ -206,7 +206,7 @@ jobs:
       - name: Upload unit-test evidence
         id: upload_unit
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qa-unit-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/unit/
@@ -216,7 +216,7 @@ jobs:
       - name: Upload API-test evidence
         id: upload_api
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qa-api-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/api/
@@ -226,7 +226,7 @@ jobs:
       - name: Upload Playwright evidence
         id: upload_e2e
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qa-playwright-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
