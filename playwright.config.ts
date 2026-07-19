@@ -12,11 +12,38 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: [
     ['list'],
-    ['html', { open: 'never' }],
+    [
+      'json',
+      {
+        outputFile:
+          process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ??
+          'artifacts/playwright/results.json',
+      },
+    ],
+    [
+      'junit',
+      {
+        outputFile:
+          process.env.PLAYWRIGHT_JUNIT_OUTPUT_NAME ??
+          'artifacts/playwright/results.xml',
+      },
+    ],
+    [
+      'html',
+      {
+        outputFolder:
+          process.env.PLAYWRIGHT_HTML_OUTPUT_DIR ??
+          'artifacts/playwright/html',
+        open: 'never',
+      },
+    ],
   ],
+  outputDir: 'test-results',
   use: {
     baseURL,
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: 'retain-on-failure',
   },
   webServer: {
     command: `npm run dev -- --host 127.0.0.1 --port ${clientPort}`,
