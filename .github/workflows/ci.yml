@@ -264,7 +264,6 @@ jobs:
       - name: Send one-way CI result to Lark
         id: notify_lark
         if: ${{ always() }}
-        continue-on-error: true
         shell: bash
         env:
           LARK_APP_ID: ${{ secrets.LARK_APP_ID }}
@@ -274,7 +273,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if [[ -z "$LARK_APP_ID" || -z "$LARK_APP_SECRET" || -z "$LARK_CHAT_ID" ]]; then
-            echo "Lark notification secrets are not configured; skipping the best-effort send."
+            echo "Lark notification secrets are not configured; the required notification cannot be sent."
             exit 1
           fi
 
@@ -290,8 +289,17 @@ jobs:
           fi
           message="Flow-Desk CI ${CI_RESULT} · ${scope} · SHA ${GITHUB_SHA:0:12} · https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
-          npx --yes @larksuite/cli@1.0.35 im +messages-send \
+          response="$(npx --yes @larksuite/cli@1.0.35 im +messages-send \
             --as bot \
             --idempotency-key "flow-desk-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --chat-id "$LARK_CHAT_ID" \
-            --text "$message"
+            --text "$message" \
+            --format json)"
+
+          printf '%s\n' "$response"
+          message_id="$(printf '%s' "$response" | jq -r '.data.message_id // .message_id // empty')"
+          if [[ -z "$message_id" ]]; then
+            echo "Lark API returned no message_id; treating the notification as failed."
+            exit 1
+          fi
+          echo "Lark notification delivered with message_id=$message_id"
