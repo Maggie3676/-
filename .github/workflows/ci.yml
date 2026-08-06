@@ -293,8 +293,7 @@ jobs:
             --as bot \
             --idempotency-key "flow-desk-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --chat-id "$LARK_CHAT_ID" \
-            --text "$message" \
-            --format json)"
+            --text "$message")"
 
           printf '%s\n' "$response"
           message_id="$(printf '%s' "$response" | jq -r '.data.message_id // .message_id // empty')"
