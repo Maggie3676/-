@@ -9,73 +9,289 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: flow-desk-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    name: test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout
+      - name: Check out the exact revision
+        id: checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Set up Node.js
+        id: setup_node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: "22"
           cache: npm
 
+      - name: Prepare evidence directories
+        id: prepare_evidence
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p \
+            artifacts/build \
+            artifacts/unit \
+            artifacts/api \
+            artifacts/playwright/html \
+            test-results
+          # These valid empty reports are contract sentinels for phases that
+          # cannot start after an upstream failure. Real reporters overwrite
+          # them. Step outcomes and the final REST conclusion remain the source
+          # of truth, so placeholders can never turn a failed phase green.
+          : > artifacts/build/install.log
+          : > artifacts/build/build.log
+          : > artifacts/unit/test.log
+          : > artifacts/api/test.log
+          : > artifacts/playwright/browser-install.log
+          : > artifacts/playwright/test.log
+          printf '%s\n' '<testsuite name="unit" tests="0" failures="0"/>' \
+            > artifacts/unit/junit.xml
+          printf '%s\n' '<testsuite name="api" tests="0" failures="0"/>' \
+            > artifacts/api/junit.xml
+          printf '%s\n' '{"suites":[]}' > artifacts/playwright/results.json
+          printf '%s\n' '<testsuite name="playwright" tests="0" failures="0"/>' \
+            > artifacts/playwright/results.xml
+          printf '%s\n' '<!doctype html><title>Playwright report not produced</title>' \
+            > artifacts/playwright/html/index.html
+          printf '%s\n' '{"status":"not-run"}' > test-results/.last-run.json
+
       - name: Install dependencies
-        run: npm ci
+        id: install
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          npm ci 2>&1 | tee artifacts/build/install.log
 
       - name: Build
-        run: npm run build
+        id: build
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee artifacts/build/build.log
 
       - name: Run unit tests
-        id: unit-tests
-        continue-on-error: true
+        id: unit_tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          NODE_OPTIONS: >-
+            --test-reporter=spec
+            --test-reporter-destination=stdout
+            --test-reporter=junit
+            --test-reporter-destination=artifacts/unit/junit.xml
         run: |
-          mkdir -p .ci-reports/unit
-          node --test --test-reporter=junit --test-reporter-destination=.ci-reports/unit/results.xml tests/unit/*.test.js
+          set -o pipefail
+          npm run test:unit 2>&1 | tee artifacts/unit/test.log
 
       - name: Run API tests
-        id: api-tests
-        continue-on-error: true
+        id: api_tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          NODE_OPTIONS: >-
+            --test-reporter=spec
+            --test-reporter-destination=stdout
+            --test-reporter=junit
+            --test-reporter-destination=artifacts/api/junit.xml
         run: |
-          mkdir -p .ci-reports/api
-          node --test --test-reporter=junit --test-reporter-destination=.ci-reports/api/results.xml tests/api/*.test.js
+          set -o pipefail
+          npm run test:api 2>&1 | tee artifacts/api/test.log
 
       - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+        id: install_browsers
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          npx playwright install --with-deps chromium \
+            2>&1 | tee artifacts/playwright/browser-install.log
 
-      - name: Run Playwright tests
-        id: playwright-tests
+      - name: Run Playwright end-to-end tests
+        id: e2e_tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: artifacts/playwright/results.json
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: artifacts/playwright/results.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright/html
+        run: |
+          set -o pipefail
+          npm run test:e2e 2>&1 | tee artifacts/playwright/test.log
+
+      - name: Generate QA evidence manifest
+        id: evidence_manifest
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit_tests.outcome }}
+          API_OUTCOME: ${{ steps.api_tests.outcome }}
+          BROWSER_OUTCOME: ${{ steps.install_browsers.outcome }}
+          E2E_OUTCOME: ${{ steps.e2e_tests.outcome }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const manifest = {
+            schema_version: '1.0',
+            repository: process.env.GITHUB_REPOSITORY,
+            event_name: process.env.GITHUB_EVENT_NAME,
+            pull_request_number: Number(process.env.PR_NUMBER),
+            tested_sha: process.env.GITHUB_SHA,
+            pr_head_sha: process.env.PR_HEAD_SHA || process.env.GITHUB_SHA,
+            run_id: Number(process.env.GITHUB_RUN_ID),
+            run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+            workflow: process.env.GITHUB_WORKFLOW,
+            job: process.env.GITHUB_JOB,
+            steps: {
+              install: process.env.INSTALL_OUTCOME,
+              build: process.env.BUILD_OUTCOME,
+              unit_tests: process.env.UNIT_OUTCOME,
+              api_tests: process.env.API_OUTCOME,
+              install_browsers: process.env.BROWSER_OUTCOME,
+              e2e_tests: process.env.E2E_OUTCOME
+            },
+            evidence: {
+              build_logs: [
+                'artifacts/build/install.log',
+                'artifacts/build/build.log',
+                'artifacts/unit/test.log',
+                'artifacts/api/test.log',
+                'artifacts/playwright/browser-install.log',
+                'artifacts/playwright/test.log'
+              ],
+              unit_junit: 'artifacts/unit/junit.xml',
+              api_junit: 'artifacts/api/junit.xml',
+              playwright_json: 'artifacts/playwright/results.json',
+              playwright_junit: 'artifacts/playwright/results.xml',
+              playwright_html: 'artifacts/playwright/html',
+              playwright_test_results: 'test-results'
+            }
+          };
+          fs.writeFileSync('artifacts/manifest.json', JSON.stringify(manifest, null, 2));
+          NODE
+
+      - name: Upload evidence manifest
+        id: upload_manifest
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build evidence
+        id: upload_build
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/build/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload unit-test evidence
+        id: upload_unit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-unit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/unit/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload API-test evidence
+        id: upload_api
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-api-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/api/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload Playwright evidence
+        id: upload_e2e
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-playwright-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/playwright/
+            test-results/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Restore aggregate CI result
+        id: aggregate_result
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit_tests.outcome }}
+          API_OUTCOME: ${{ steps.api_tests.outcome }}
+          BROWSER_OUTCOME: ${{ steps.install_browsers.outcome }}
+          E2E_OUTCOME: ${{ steps.e2e_tests.outcome }}
+        run: |
+          for outcome in \
+            "$INSTALL_OUTCOME" \
+            "$BUILD_OUTCOME" \
+            "$UNIT_OUTCOME" \
+            "$API_OUTCOME" \
+            "$BROWSER_OUTCOME" \
+            "$E2E_OUTCOME"; do
+            if [[ "$outcome" != "success" ]]; then
+              echo "At least one CI phase failed; see uploaded QA evidence."
+              exit 1
+            fi
+          done
+
+      - name: Send one-way CI result to Lark
+        id: notify_lark
+        if: ${{ always() }}
         continue-on-error: true
-        run: npx playwright test tests/app.spec.ts
+        shell: bash
+        env:
+          LARK_APP_ID: ${{ secrets.LARK_APP_ID }}
+          LARK_APP_SECRET: ${{ secrets.LARK_APP_SECRET }}
+          LARK_CHAT_ID: ${{ secrets.LARK_CHAT_ID }}
+          CI_RESULT: ${{ job.status }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ -z "$LARK_APP_ID" || -z "$LARK_APP_SECRET" || -z "$LARK_CHAT_ID" ]]; then
+            echo "Lark notification secrets are not configured; skipping the best-effort send."
+            exit 1
+          fi
 
-      - name: Upload unit test report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-report
-          path: .ci-reports/unit/
-          retention-days: 30
+          printf '%s\n' "$LARK_APP_SECRET" | \
+            npx --yes @larksuite/cli@1.0.35 config init \
+              --app-id "$LARK_APP_ID" \
+              --app-secret-stdin \
+              --brand feishu
 
-      - name: Upload API test report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: api-test-report
-          path: .ci-reports/api/
-          retention-days: 30
+          scope="$GITHUB_REF_NAME"
+          if [[ -n "$PR_NUMBER" ]]; then
+            scope="PR #$PR_NUMBER"
+          fi
+          message="Flow-Desk CI ${CI_RESULT} · ${scope} · SHA ${GITHUB_SHA:0:12} · https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
-      - name: Upload Playwright report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report
-          path: playwright-report/
-          retention-days: 30
-
-      - name: Check test results
-        if: ${{ steps.unit-tests.outcome == 'failure' || steps.api-tests.outcome == 'failure' || steps.playwright-tests.outcome == 'failure' }}
-        run: exit 1
+          npx --yes @larksuite/cli@1.0.35 im +messages-send \
+            --as bot \
+            --idempotency-key "flow-desk-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --chat-id "$LARK_CHAT_ID" \
+            --text "$message"
