@@ -48,6 +48,14 @@ export function isPriority(value) {
   return priorities.includes(value);
 }
 
+export function isStatusTransitionAllowed(currentStatus, nextStatus) {
+  if (nextStatus === 'Done') {
+    return currentStatus !== 'Review';
+  }
+
+  return true;
+}
+
 export function createTaskFromInput(input, id) {
   const title = normalizeRequiredText(input?.title, 'title');
   const owner = normalizeRequiredText(input?.owner, 'owner');
@@ -91,6 +99,10 @@ export function applyTaskPatch(task, patch) {
       throw new ValidationError('status must be Backlog, In Progress, Review, or Done');
     }
 
+    if (!isStatusTransitionAllowed(task.status, patch.status)) {
+      throw new ValidationError(`cannot move task from ${task.status} to ${patch.status}`);
+    }
+
     nextTask.status = patch.status;
     nextTask.due = patch.status === 'Done' ? '已完成' : task.due;
   }
@@ -110,7 +122,7 @@ export function summarizeTasks(tasks) {
     total: tasks.length,
     active: tasks.length - completedCount,
     completed: completedCount,
-    highPriority: tasks.filter((task) => task.priority === 'High').length,
+    highPriority: tasks.filter((task) => task.priority !== 'Low').length,
   };
 }
 
