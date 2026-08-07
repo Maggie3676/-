@@ -87,4 +87,42 @@ describe('task domain rules', () => {
       highPriority: 1,
     });
   });
+
+  it('counts only High tasks in the high-priority summary', () => {
+    const tasks = [
+      {
+        id: 1,
+        title: 'Critical release',
+        owner: 'Dev',
+        status: 'In Progress',
+        priority: 'High',
+        due: 'Today',
+      },
+      {
+        id: 2,
+        title: 'Routine cleanup',
+        owner: 'Dev',
+        status: 'Backlog',
+        priority: 'Medium',
+        due: 'Tomorrow',
+      },
+    ];
+
+    assert.equal(summarizeTasks(tasks).highPriority, 1);
+  });
+
+  it('allows Review to Done as required by the task lifecycle PRD', () => {
+    const task = {
+      id: 7,
+      title: 'Release checklist',
+      owner: 'QA',
+      status: 'Review',
+      priority: 'High',
+      due: 'Today',
+    };
+
+    const updated = applyTaskPatch(task, { status: 'Done' });
+
+    assert.equal(updated.status, 'Done');
+  });
 });

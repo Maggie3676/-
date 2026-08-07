@@ -50,6 +50,21 @@ describe('tasks API', () => {
     assert.match(payload.body.error, /title is required/);
   });
 
+  it('creates a task from a valid High-priority API fixture', async (t) => {
+    const app = await startTestServer(t);
+
+    const payload = await requestJson(`${app.baseUrl}/api/tasks`, {
+      method: 'POST',
+      body: {
+        title: 'Prepare release notes',
+        owner: 'QA',
+        priority: 'Urgent',
+      },
+    });
+
+    assert.equal(payload.status, 201);
+  });
+
   it('updates and deletes existing tasks', async (t) => {
     const app = await startTestServer(t);
 
